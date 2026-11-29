@@ -1,0 +1,739 @@
+:root {
+  --excel-green: #107c41;
+  --excel-green-dark: #0c5e31;
+  --excel-green-soft: #e6f4ec;
+  --excel-green-flash: #bbf7d0;
+  --bg-app: #f3f4f6;
+  --bg-surface: #ffffff;
+  --bg-header: #f8f9fa;
+  --bg-letter: #eef0f2;
+  --border-grid: #d4d7dc;
+  --border-strong: #b8bec7;
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #6b7280;
+  --danger: #dc2626;
+  --danger-soft: #fee2e2;
+  --warning-bg: #fffbeb;
+  --warning-border: #fcd34d;
+  --warning-text: #92400e;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+  background: var(--bg-app);
+  overflow: hidden;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* ==================== TOP RIBBON (EXCEL GREEN) ==================== */
+.ribbon {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  background: var(--excel-green);
+  color: #ffffff;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.ribbon-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.brand-mark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.sync-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fde047;
+}
+
+.sync-badge.realtime .sync-dot {
+  background: #4ade80;
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.3);
+}
+
+.sync-badge.error .sync-dot {
+  background: #f87171;
+}
+
+.ribbon-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.live-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.22);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+}
+
+.ribbon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease;
+  white-space: nowrap;
+}
+
+.ribbon-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.ribbon-btn:active {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.ribbon-btn.danger-ghost:hover {
+  background: rgba(220, 38, 38, 0.85);
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+/* ==================== BANNERS ==================== */
+.info-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 14px;
+  font-size: 12px;
+  background: var(--warning-bg);
+  border-bottom: 1px solid var(--warning-border);
+  color: var(--warning-text);
+  flex-shrink: 0;
+}
+
+.info-banner.error {
+  background: var(--danger-soft);
+  border-bottom-color: #fca5a5;
+  color: #991b1b;
+}
+
+.banner-close {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* ==================== FORMULA / CELL BAR ==================== */
+.formula-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-grid);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.cell-ref-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 72px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-grid);
+  border-radius: 4px;
+  background: var(--bg-header);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  justify-content: center;
+}
+
+.cell-context-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+.formula-input-wrap {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 150px;
+  max-width: 280px;
+  border: 1px solid var(--border-grid);
+  border-radius: 4px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.formula-input-wrap:focus-within {
+  border-color: var(--excel-green);
+  box-shadow: 0 0 0 2px rgba(16, 124, 65, 0.15);
+}
+
+.fx-prefix {
+  padding: 0 8px;
+  font-size: 12px;
+  font-style: italic;
+  font-weight: 600;
+  color: var(--text-muted);
+  border-right: 1px solid var(--border-grid);
+  background: var(--bg-header);
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+}
+
+.formula-input {
+  width: 100%;
+  border: none;
+  outline: none;
+  padding: 6px 9px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-primary);
+  background: transparent;
+}
+
+.formula-input:disabled {
+  background: #f9fafb;
+  color: var(--text-muted);
+}
+
+.formula-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--border-grid);
+  background: #ffffff;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  white-space: nowrap;
+}
+
+.action-btn:hover:not(:disabled) {
+  background: var(--bg-header);
+  border-color: var(--border-strong);
+}
+
+.action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.action-btn.primary {
+  background: var(--excel-green);
+  border-color: var(--excel-green);
+  color: #ffffff;
+}
+
+.action-btn.primary:hover:not(:disabled) {
+  background: var(--excel-green-dark);
+}
+
+.action-btn.danger {
+  color: var(--danger);
+}
+
+.action-btn.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: #fca5a5;
+}
+
+/* ==================== SPREADSHEET VIEWPORT ==================== */
+.sheet-viewport {
+  flex: 1;
+  overflow: auto;
+  background: var(--bg-app);
+  position: relative;
+  -webkit-overflow-scrolling: touch;
+}
+
+.excel-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--bg-surface);
+  table-layout: fixed;
+  min-width: 100%;
+}
+
+.excel-table th,
+.excel-table td {
+  border-right: 1px solid var(--border-grid);
+  border-bottom: 1px solid var(--border-grid);
+  padding: 0;
+  vertical-align: middle;
+}
+
+/* Sticky top headers */
+.excel-table thead tr:first-child th {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--bg-letter);
+  height: 26px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.excel-table thead tr:nth-child(2) th {
+  position: sticky;
+  top: 26px;
+  z-index: 20;
+  background: var(--bg-header);
+  height: 40px;
+  border-bottom: 2px solid var(--border-strong);
+}
+
+/* Sticky left row-number column */
+.col-row-header {
+  width: 66px;
+  min-width: 66px;
+  max-width: 66px;
+}
+
+.excel-table thead th.corner-cell {
+  position: sticky;
+  left: 0;
+  z-index: 30;
+  background: var(--bg-letter);
+  border-right: 2px solid var(--border-strong);
+}
+
+.excel-table thead tr:nth-child(2) th.corner-cell {
+  background: var(--bg-header);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.row-header-cell {
+  position: sticky;
+  left: 0;
+  z-index: 10;
+  background: var(--bg-header);
+  border-right: 2px solid var(--border-strong) !important;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.row-header-cell.active-row {
+  background: var(--excel-green-soft);
+  color: var(--excel-green-dark);
+}
+
+.row-header-inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  height: 46px;
+  padding: 0 4px;
+}
+
+.row-delete-btn {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.row-header-cell:hover .row-delete-btn,
+.row-header-cell.active-row .row-delete-btn {
+  opacity: 1;
+}
+
+.row-delete-btn:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* Column headers */
+.col-data {
+  width: 175px;
+  min-width: 155px;
+}
+
+.col-add {
+  width: 145px;
+  min-width: 145px;
+}
+
+.col-letter-inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  height: 100%;
+  padding: 0 6px;
+}
+
+.col-letter-cell.active-col {
+  background: var(--excel-green-soft) !important;
+  color: var(--excel-green-dark) !important;
+}
+
+.col-header-actions {
+  position: absolute;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.icon-mini-btn {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.icon-mini-btn:hover {
+  background: rgba(0, 0, 0, 0.08);
+  color: var(--text-primary);
+}
+
+.icon-mini-btn.danger:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.col-title-cell {
+  padding: 0 8px !important;
+  text-align: left;
+}
+
+.col-title-text {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.col-title-input {
+  width: 100%;
+  padding: 5px 7px;
+  border: 2px solid var(--excel-green);
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  outline: none;
+  background: #ffffff;
+}
+
+.add-col-header-btn {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--excel-green);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.add-col-header-btn:hover {
+  background: var(--excel-green-soft);
+}
+
+/* ==================== DATA CELLS ==================== */
+.data-cell {
+  height: 46px;
+  position: relative;
+  cursor: pointer;
+  background: #ffffff;
+  transition: background 0.15s ease;
+  user-select: none;
+}
+
+.data-cell:hover {
+  background: #f9fafb;
+}
+
+.data-cell.filled {
+  background: #ffffff;
+}
+
+.data-cell.selected {
+  outline: 2px solid var(--excel-green);
+  outline-offset: -2px;
+  z-index: 5;
+  background: #f4fbf7;
+}
+
+.data-cell.just-stamped {
+  animation: stampFlash 0.65s ease-out;
+}
+
+@keyframes stampFlash {
+  0% {
+    background: var(--excel-green-flash);
+  }
+  100% {
+    background: #f4fbf7;
+  }
+}
+
+.cell-content {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+}
+
+.cell-time {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  letter-spacing: 0.02em;
+}
+
+.cell-placeholder {
+  font-size: 11px;
+  color: #cbd5e1;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.data-cell:hover .cell-placeholder {
+  opacity: 1;
+}
+
+.cell-inline-input {
+  width: 100%;
+  height: 100%;
+  border: none;
+  outline: 2px solid var(--excel-green);
+  outline-offset: -2px;
+  padding: 0 10px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+  background: #ffffff;
+}
+
+.spacer-cell {
+  background: #fafbfc;
+}
+
+/* ==================== ADD ROW FOOTER ==================== */
+.sheet-footer-row {
+  padding: 10px 14px;
+  background: var(--bg-app);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ==================== STATUS BAR ==================== */
+.status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 14px;
+  background: #e9ecef;
+  border-top: 1px solid var(--border-grid);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.status-stats {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-weight: 500;
+}
+
+.status-hint {
+  color: var(--text-muted);
+}
+
+/* ==================== LOADING STATE ==================== */
+.loading-screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+/* ==================== RESPONSIVE MOBILE ==================== */
+@media (max-width: 768px) {
+  .ribbon {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .brand-mark span {
+    font-size: 14px;
+  }
+
+  .live-clock {
+    font-size: 14px;
+    padding: 4px 8px;
+  }
+
+  .ribbon-btn {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+
+  .formula-bar {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+
+  .cell-context-label {
+    display: none;
+  }
+
+  .col-data {
+    width: 142px;
+    min-width: 132px;
+  }
+
+  .col-row-header {
+    width: 56px;
+    min-width: 56px;
+    max-width: 56px;
+  }
+
+  .data-cell,
+  .row-header-inner {
+    height: 50px;
+  }
+
+  .status-hint {
+    display: none;
+  }
+}
