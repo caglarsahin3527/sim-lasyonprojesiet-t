@@ -1,86 +1,83 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  clearLocalWorkbookAndCookies,
+  createDefaultWorkbook,
+  createLocalId,
+  DEFAULT_COLUMN_TITLES,
+  DEFAULT_ROW_COUNT,
+  DEFAULT_SHEET_NAME,
+  getSavedActiveSheetId,
+  loadLocalWorkbook,
+  saveActiveSheetId,
+  saveLocalWorkbook,
+} from '../lib/storage'
 import { isSupabaseConfigured, supabase } from '../lib/supabase'
 import { getCurrentTimeString } from '../lib/time'
-import type { StudyCell, StudyColumn, StudyRow, SyncStatus } from '../types'
+import type { StudyCell, StudyColumn, StudyRow, StudySheet, SyncStatus } from '../types'
 
-const DEFAULT_ROW_COUNT = 5
 const BUFFER_EMPTY_ROWS = 4 // 5 varsayılan satırda 2. satıra veri girildiğinde 6. satır otomatik oluşur
-const LOCAL_STORAGE_KEY = 'zaman-etudu-local-v1'
 
-const DEFAULT_COLUMN_TITLES = [
-  'İşletmeye Giriş',
-  'Kasa Giriş',
-  'Ödeme / Sipariş Bitiş',
-  'Sipariş Teslim',
-]
-
-function createLocalId(): string {
-  return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`
-}
-
-interface LocalSnapshot {
-  columns: StudyColumn[]
-  rows: StudyRow[]
-  cells: StudyCell[]
-}
-
-function loadLocalSnapshot(): LocalSnapshot {
-  try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw) as LocalSnapshot
-      if (Array.isArray(parsed.columns) && Array.isArray(parsed.rows) && Array.isArray(parsed.cells)) {
-        return parsed
-      }
-    }
-  } catch {
-    // Bozuk localStorage durumunda varsayılan veri oluştur
+function getNextDefaultSheetName(existingSheets: StudySheet[]): string {
+  const used = new Set(existingSheets.map((s) => s.name.trim().toLowerCase()))
+  let n = existingSheets.length + 1
+  while (used.has(`gözlem ${n}`)) {
+    n++
   }
-
-  const columns: StudyColumn[] = DEFAULT_COLUMN_TITLES.map((title, i) => ({
-    id: createLocalId(),
-    title,
-    position: i + 1,
-  }))
-  const rows: StudyRow[] = Array.from({ length: DEFAULT_ROW_COUNT }, (_, i) => ({
-    id: createLocalId(),
-    row_number: i + 1,
-  }))
-  return { columns, rows, cells: [] }
-}
-
-function saveLocalSnapshot(snapshot: LocalSnapshot): void {
-  try {
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(snapshot))
-  } catch {
-    // Depolama kotası aşılırsa sessizce geç
-  }
+  return `Gözlem ${n}`
 }
 
 export function useStudySheet() {
-  const [columns, setColumns] = useState<StudyColumn[]>([])
-  const [rows, setRows] = useState<StudyRow[]>([])
-  const [cells, setCells] = useState<StudyCell[]>([])
+  const [sheets, setSheets] = useState<StudySheet[]>([])
+  const [activeSheetId, setActiveSheetId] = useState<string | null>(null)
+  const [allColumns, setAllColumns] = useState<StudyColumn[]>([])
+  const [allRows, setAllRows] = useState<StudyRow[]>([])
+  const [allCells, setAllCells] = useState<StudyCell[]>([])
   const [loading, setLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(
     isSupabaseConfigured ? 'connecting' : 'local'
   )
 
-  const rowsRef = useRef<StudyRow[]>([])
-  const columnsRef = useRef<StudyColumn[]>([])
-  const cellsRef = useRef<StudyCell[]>([])
+  const sheetsRef = useRef<StudySheet[]>([])
+  const activeSheetIdRef = useRef<string | null>(null)
+  const allColumnsRef = useRef<StudyColumn[]>([])
+  const allRowsRef = useRef<StudyRow[]>([])
+  const allCellsRef = useRef<StudyCell[]>([])
 
-  rowsRef.current = rows
-  columnsRef.current = columns
-  cellsRef.current = cells
+  sheetsRef.current = sheets
+  activeSheetIdRef.current = activeSheetId
+  allColumnsRef.current = allColumns
+  allRowsRef.current = allRows
+  allCellsRef.current = allCells
 
-  // Yerel modda değişiklikleri localStorage'a yaz
-  useEffect(() => {
-    if (!isSupabaseConfigured && !loading) {
-      saveLocalSnapshot({ columns, rows, cells })
-    }
-  }, [columns, rows, cells, loading])
+  // Aktif sayfa görünümü (seçili sekmeye göre filtrelenmiş)
+  const activeSheet = useMemo(
+    () => sheets.find((s) => s.id === activeSheetId) ?? sheets[0] ?? null,
+    [sheets, activeSheetId]
+  )
+
+  const resolvedActiveSheetId = activeSheet?.id ?? null
+
+  const columns = useMemo(
+    () =>
+      allColumns
+        .filter((c) => c.sheet_id === resolvedActiveSheetId)
+        .sort((a, b) => a.position - b.position),
+    [allColumns, resolvedActiveSheetId]
+  )
+
+  const rows = useMemo(
+    () =>
+      allRows
+        .filter((r) => r.sheet_id === resolvedActiveSheetId)
+        .sort((a, b) => a.row_number - b.row_number),
+    [allRows, resolvedActiveSheetId]
+  )
+
+  const cells = useMemo(
+    () => allCells.filter((c) => c.sheet_id === resolvedActiveSheetId),
+    [allCells, resolvedActiveSheetId]
+  )
 
   const cellMap = useMemo(() => {
     const map = new Map<string, StudyCell>()
@@ -90,50 +87,113 @@ export function useStudySheet() {
     return map
   }, [cells])
 
+  // Hem yerel modda hem Supabase modunda her değişikliği localStorage + cookie'ye yedekle
+  useEffect(() => {
+    if (loading || sheets.length === 0) return
+    saveLocalWorkbook({
+      sheets,
+      columns: allColumns,
+      rows: allRows,
+      cells: allCells,
+      activeSheetId: resolvedActiveSheetId,
+      updatedAt: new Date().toISOString(),
+    })
+  }, [sheets, allColumns, allRows, allCells, resolvedActiveSheetId, loading])
+
+  // Sekme aniden kapatıldığında son durumu garanti altına al
+  useEffect(() => {
+    const flushOnUnload = () => {
+      if (sheetsRef.current.length === 0) return
+      saveLocalWorkbook({
+        sheets: sheetsRef.current,
+        columns: allColumnsRef.current,
+        rows: allRowsRef.current,
+        cells: allCellsRef.current,
+        activeSheetId: activeSheetIdRef.current,
+        updatedAt: new Date().toISOString(),
+      })
+    }
+    window.addEventListener('beforeunload', flushOnUnload)
+    return () => window.removeEventListener('beforeunload', flushOnUnload)
+  }, [])
+
+  // Aktif sayfa silinirse veya geçersiz kalırsa ilk mevcut sayfaya geç
+  useEffect(() => {
+    if (sheets.length > 0 && (!activeSheetId || !sheets.some((s) => s.id === activeSheetId))) {
+      const nextId = sheets[0].id
+      setActiveSheetId(nextId)
+      saveActiveSheetId(nextId)
+    }
+  }, [sheets, activeSheetId])
+
   const fetchAllFromSupabase = useCallback(async () => {
     if (!supabase) return
 
-    const [colRes, rowRes, cellRes] = await Promise.all([
+    const [sheetRes, colRes, rowRes, cellRes] = await Promise.all([
+      supabase.from('study_sheets').select('*').order('position', { ascending: true }),
       supabase.from('study_columns').select('*').order('position', { ascending: true }),
       supabase.from('study_rows').select('*').order('row_number', { ascending: true }),
       supabase.from('study_cells').select('*'),
     ])
 
+    if (sheetRes.error) throw sheetRes.error
     if (colRes.error) throw colRes.error
     if (rowRes.error) throw rowRes.error
     if (cellRes.error) throw cellRes.error
 
+    let fetchedSheets = (sheetRes.data ?? []) as StudySheet[]
     let fetchedCols = (colRes.data ?? []) as StudyColumn[]
     let fetchedRows = (rowRes.data ?? []) as StudyRow[]
     const fetchedCells = (cellRes.data ?? []) as StudyCell[]
 
-    // Tablo tamamen boşsa varsayılan sütunları ve 5 satırı oluştur
-    if (fetchedCols.length === 0) {
+    // Hiç sayfa yoksa ilk varsayılan sayfayı oluştur
+    if (fetchedSheets.length === 0) {
+      const { data, error } = await supabase
+        .from('study_sheets')
+        .insert({ name: DEFAULT_SHEET_NAME, position: 1 })
+        .select('*')
+        .single()
+      if (error) throw error
+      if (data) {
+        fetchedSheets = [data as StudySheet]
+      }
+    }
+
+    const firstSheetId = fetchedSheets[0].id
+
+    // İlk sayfada sütun yoksa varsayılan sütunları ekle
+    const firstSheetCols = fetchedCols.filter((c) => c.sheet_id === firstSheetId)
+    if (firstSheetCols.length === 0) {
       const seedCols = DEFAULT_COLUMN_TITLES.map((title, idx) => ({
+        sheet_id: firstSheetId,
         title,
         position: idx + 1,
       }))
       const { data, error } = await supabase.from('study_columns').insert(seedCols).select('*')
       if (!error && data) {
-        fetchedCols = (data as StudyColumn[]).sort((a, b) => a.position - b.position)
+        fetchedCols = [...fetchedCols, ...(data as StudyColumn[])].sort(
+          (a, b) => a.position - b.position
+        )
       }
     }
 
-    if (fetchedRows.length < DEFAULT_ROW_COUNT) {
-      const existingNumbers = new Set(fetchedRows.map((r) => r.row_number))
-      const maxNum = fetchedRows.reduce((m, r) => Math.max(m, r.row_number), 0)
-      const toInsert: { row_number: number }[] = []
+    // İlk sayfada 5'ten az satır varsa tamamla
+    const firstSheetRows = fetchedRows.filter((r) => r.sheet_id === firstSheetId)
+    if (firstSheetRows.length < DEFAULT_ROW_COUNT) {
+      const existingNumbers = new Set(firstSheetRows.map((r) => r.row_number))
+      const maxNum = firstSheetRows.reduce((m, r) => Math.max(m, r.row_number), 0)
+      const toInsert: { sheet_id: string; row_number: number }[] = []
       let nextNum = maxNum === 0 ? 1 : maxNum + 1
-      while (fetchedRows.length + toInsert.length < DEFAULT_ROW_COUNT) {
+      while (firstSheetRows.length + toInsert.length < DEFAULT_ROW_COUNT) {
         if (!existingNumbers.has(nextNum)) {
-          toInsert.push({ row_number: nextNum })
+          toInsert.push({ sheet_id: firstSheetId, row_number: nextNum })
         }
         nextNum++
       }
       if (toInsert.length > 0) {
         const { data, error } = await supabase
           .from('study_rows')
-          .upsert(toInsert, { onConflict: 'row_number' })
+          .upsert(toInsert, { onConflict: 'sheet_id,row_number' })
           .select('*')
         if (!error && data) {
           const merged = new Map<string, StudyRow>()
@@ -145,21 +205,43 @@ export function useStudySheet() {
       }
     }
 
-    setColumns(fetchedCols)
-    setRows(fetchedRows)
-    setCells(fetchedCells)
+    const preferredId = activeSheetIdRef.current ?? getSavedActiveSheetId()
+    const resolvedActive =
+      (preferredId && fetchedSheets.some((s) => s.id === preferredId) && preferredId) ||
+      fetchedSheets[0].id
+
+    setSheets(fetchedSheets)
+    setAllColumns(fetchedCols)
+    setAllRows(fetchedRows)
+    setAllCells(fetchedCells)
+    setActiveSheetId(resolvedActive)
+    saveActiveSheetId(resolvedActive)
   }, [])
 
-  // İlk yükleme + Supabase Realtime aboneliği
+  // İlk yükleme (anında yerel yedekten aç + Supabase varsa canlı senkronize et)
   useEffect(() => {
+    const cached = loadLocalWorkbook()
+
     if (!isSupabaseConfigured || !supabase) {
-      const snap = loadLocalSnapshot()
-      setColumns(snap.columns)
-      setRows(snap.rows)
-      setCells(snap.cells)
+      const wb = cached ?? createDefaultWorkbook()
+      setSheets(wb.sheets)
+      setAllColumns(wb.columns)
+      setAllRows(wb.rows)
+      setAllCells(wb.cells)
+      setActiveSheetId(wb.activeSheetId ?? wb.sheets[0]?.id ?? null)
       setSyncStatus('local')
       setLoading(false)
       return
+    }
+
+    // Supabase beklenirken yerel önbelleği anında göster (sayfa kapanıp açıldığında veri kaybı hissi olmaz)
+    if (cached) {
+      setSheets(cached.sheets)
+      setAllColumns(cached.columns)
+      setAllRows(cached.rows)
+      setAllCells(cached.cells)
+      setActiveSheetId(cached.activeSheetId ?? cached.sheets[0]?.id ?? null)
+      setLoading(false)
     }
 
     let isMounted = true
@@ -174,8 +256,17 @@ export function useStudySheet() {
       } catch (err) {
         if (isMounted) {
           const msg = err instanceof Error ? err.message : 'Supabase bağlantı hatası'
+          // Yerel önbellek bile yoksa varsayılan çalışma kitabını aç
+          if (!cached) {
+            const fallback = createDefaultWorkbook()
+            setSheets(fallback.sheets)
+            setAllColumns(fallback.columns)
+            setAllRows(fallback.rows)
+            setAllCells(fallback.cells)
+            setActiveSheetId(fallback.activeSheetId)
+          }
           setErrorMessage(
-            `Veritabanına bağlanılamadı: ${msg}. supabase/schema.sql dosyasını çalıştırdığınızdan emin olun.`
+            `Veritabanına bağlanılamadı: ${msg}. Yerel yedek gösteriliyor; supabase/schema.sql (v2) dosyasını çalıştırdığınızdan emin olun.`
           )
           setSyncStatus('error')
           setLoading(false)
@@ -186,22 +277,43 @@ export function useStudySheet() {
     init()
 
     const channel = supabase
-      .channel('study-sheet-realtime')
+      .channel('study-workbook-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'study_sheets' },
+        (payload) => {
+          if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+            const incoming = payload.new as StudySheet
+            setSheets((prev) => {
+              const filtered = prev.filter((s) => s.id !== incoming.id)
+              return [...filtered, incoming].sort((a, b) => a.position - b.position)
+            })
+          } else if (payload.eventType === 'DELETE') {
+            const oldSheet = payload.old as Partial<StudySheet>
+            if (oldSheet.id) {
+              setSheets((prev) => prev.filter((s) => s.id !== oldSheet.id))
+              setAllColumns((prev) => prev.filter((c) => c.sheet_id !== oldSheet.id))
+              setAllRows((prev) => prev.filter((r) => r.sheet_id !== oldSheet.id))
+              setAllCells((prev) => prev.filter((cell) => cell.sheet_id !== oldSheet.id))
+            }
+          }
+        }
+      )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'study_columns' },
         (payload) => {
           if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
             const incoming = payload.new as StudyColumn
-            setColumns((prev) => {
+            setAllColumns((prev) => {
               const filtered = prev.filter((c) => c.id !== incoming.id)
               return [...filtered, incoming].sort((a, b) => a.position - b.position)
             })
           } else if (payload.eventType === 'DELETE') {
             const oldCol = payload.old as Partial<StudyColumn>
             if (oldCol.id) {
-              setColumns((prev) => prev.filter((c) => c.id !== oldCol.id))
-              setCells((prev) => prev.filter((cell) => cell.column_id !== oldCol.id))
+              setAllColumns((prev) => prev.filter((c) => c.id !== oldCol.id))
+              setAllCells((prev) => prev.filter((cell) => cell.column_id !== oldCol.id))
             }
           }
         }
@@ -212,15 +324,19 @@ export function useStudySheet() {
         (payload) => {
           if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
             const incoming = payload.new as StudyRow
-            setRows((prev) => {
-              const filtered = prev.filter((r) => r.id !== incoming.id && r.row_number !== incoming.row_number)
+            setAllRows((prev) => {
+              const filtered = prev.filter(
+                (r) =>
+                  r.id !== incoming.id &&
+                  !(r.sheet_id === incoming.sheet_id && r.row_number === incoming.row_number)
+              )
               return [...filtered, incoming].sort((a, b) => a.row_number - b.row_number)
             })
           } else if (payload.eventType === 'DELETE') {
             const oldRow = payload.old as Partial<StudyRow>
             if (oldRow.id) {
-              setRows((prev) => prev.filter((r) => r.id !== oldRow.id))
-              setCells((prev) => prev.filter((cell) => cell.row_id !== oldRow.id))
+              setAllRows((prev) => prev.filter((r) => r.id !== oldRow.id))
+              setAllCells((prev) => prev.filter((cell) => cell.row_id !== oldRow.id))
             }
           }
         }
@@ -231,7 +347,7 @@ export function useStudySheet() {
         (payload) => {
           if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
             const incoming = payload.new as StudyCell
-            setCells((prev) => {
+            setAllCells((prev) => {
               const filtered = prev.filter(
                 (c) =>
                   c.id !== incoming.id &&
@@ -242,7 +358,7 @@ export function useStudySheet() {
           } else if (payload.eventType === 'DELETE') {
             const oldCell = payload.old as Partial<StudyCell>
             if (oldCell.id) {
-              setCells((prev) => prev.filter((c) => c.id !== oldCell.id))
+              setAllCells((prev) => prev.filter((c) => c.id !== oldCell.id))
             }
           }
         }
@@ -262,41 +378,206 @@ export function useStudySheet() {
     }
   }, [fetchAllFromSupabase])
 
-  /**
-   * Veri girildiğinde satırların aşağı doğru otomatik genişlemesini sağlar.
-   * Örnek: 5 varsayılan satır varken 2. satıra veri girildiğinde 6. satır otomatik eklenir.
-   */
-  const ensureTrailingRows = useCallback(async (filledRowId: string) => {
-    const currentRows = rowsRef.current
-    const filledIdx = currentRows.findIndex((r) => r.id === filledRowId)
+  // ==================== SAYFA (SHEET) İŞLEMLERİ ====================
+
+  const selectSheet = useCallback((sheetId: string) => {
+    setActiveSheetId(sheetId)
+    saveActiveSheetId(sheetId)
+  }, [])
+
+  const addSheet = useCallback(async (customName?: string) => {
+    const existingSheets = sheetsRef.current
+    const sheetName = customName?.trim() || getNextDefaultSheetName(existingSheets)
+    const nextPosition = existingSheets.reduce((m, s) => Math.max(m, s.position), 0) + 1
+
+    // Yeni sayfa açılırken aktif sayfanın sütun şablonunu kopyala
+    const currentSheetId = activeSheetIdRef.current
+    const templateCols = allColumnsRef.current
+      .filter((c) => c.sheet_id === currentSheetId)
+      .sort((a, b) => a.position - b.position)
+      .map((c) => c.title)
+    const colTitles = templateCols.length > 0 ? templateCols : DEFAULT_COLUMN_TITLES
+
+    if (!isSupabaseConfigured || !supabase) {
+      const now = new Date().toISOString()
+      const newSheetId = createLocalId()
+      const newSheet: StudySheet = {
+        id: newSheetId,
+        name: sheetName,
+        position: nextPosition,
+        created_at: now,
+      }
+      const newCols: StudyColumn[] = colTitles.map((title, idx) => ({
+        id: createLocalId(),
+        sheet_id: newSheetId,
+        title,
+        position: idx + 1,
+        created_at: now,
+      }))
+      const newRows: StudyRow[] = Array.from({ length: DEFAULT_ROW_COUNT }, (_, idx) => ({
+        id: createLocalId(),
+        sheet_id: newSheetId,
+        row_number: idx + 1,
+        created_at: now,
+      }))
+
+      setSheets((prev) => [...prev, newSheet])
+      setAllColumns((prev) => [...prev, ...newCols])
+      setAllRows((prev) => [...prev, ...newRows])
+      setActiveSheetId(newSheetId)
+      saveActiveSheetId(newSheetId)
+      return newSheetId
+    }
+
+    const { data: createdSheet, error: sheetErr } = await supabase
+      .from('study_sheets')
+      .insert({ name: sheetName, position: nextPosition })
+      .select('*')
+      .single()
+
+    if (sheetErr || !createdSheet) {
+      setErrorMessage(sheetErr?.message ?? 'Yeni sayfa oluşturulamadı')
+      return null
+    }
+
+    const savedSheet = createdSheet as StudySheet
+
+    const [colRes, rowRes] = await Promise.all([
+      supabase
+        .from('study_columns')
+        .insert(
+          colTitles.map((title, idx) => ({
+            sheet_id: savedSheet.id,
+            title,
+            position: idx + 1,
+          }))
+        )
+        .select('*'),
+      supabase
+        .from('study_rows')
+        .insert(
+          Array.from({ length: DEFAULT_ROW_COUNT }, (_, idx) => ({
+            sheet_id: savedSheet.id,
+            row_number: idx + 1,
+          }))
+        )
+        .select('*'),
+    ])
+
+    if (colRes.error) setErrorMessage(colRes.error.message)
+    if (rowRes.error) setErrorMessage(rowRes.error.message)
+
+    setSheets((prev) => {
+      const filtered = prev.filter((s) => s.id !== savedSheet.id)
+      return [...filtered, savedSheet].sort((a, b) => a.position - b.position)
+    })
+
+    if (colRes.data) {
+      setAllColumns((prev) => {
+        const merged = new Map<string, StudyColumn>()
+        for (const c of [...prev, ...(colRes.data as StudyColumn[])]) {
+          merged.set(c.id, c)
+        }
+        return Array.from(merged.values()).sort((a, b) => a.position - b.position)
+      })
+    }
+
+    if (rowRes.data) {
+      setAllRows((prev) => {
+        const merged = new Map<string, StudyRow>()
+        for (const r of [...prev, ...(rowRes.data as StudyRow[])]) {
+          merged.set(r.id, r)
+        }
+        return Array.from(merged.values()).sort((a, b) => a.row_number - b.row_number)
+      })
+    }
+
+    setActiveSheetId(savedSheet.id)
+    saveActiveSheetId(savedSheet.id)
+    return savedSheet.id
+  }, [])
+
+  const renameSheet = useCallback(async (sheetId: string, newName: string) => {
+    const cleanName = newName.trim()
+    if (!cleanName) return
+
+    setSheets((prev) => prev.map((s) => (s.id === sheetId ? { ...s, name: cleanName } : s)))
+
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase
+        .from('study_sheets')
+        .update({ name: cleanName })
+        .eq('id', sheetId)
+      if (error) setErrorMessage(error.message)
+    }
+  }, [])
+
+  const deleteSheet = useCallback(async (sheetId: string) => {
+    const currentSheets = sheetsRef.current
+    if (currentSheets.length <= 1) return
+
+    const idx = currentSheets.findIndex((s) => s.id === sheetId)
+    const remaining = currentSheets.filter((s) => s.id !== sheetId)
+    const fallbackSheet = remaining[Math.max(0, idx - 1)] ?? remaining[0]
+
+    setSheets(remaining)
+    setAllColumns((prev) => prev.filter((c) => c.sheet_id !== sheetId))
+    setAllRows((prev) => prev.filter((r) => r.sheet_id !== sheetId))
+    setAllCells((prev) => prev.filter((cell) => cell.sheet_id !== sheetId))
+
+    if (activeSheetIdRef.current === sheetId && fallbackSheet) {
+      setActiveSheetId(fallbackSheet.id)
+      saveActiveSheetId(fallbackSheet.id)
+    }
+
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase.from('study_sheets').delete().eq('id', sheetId)
+      if (error) setErrorMessage(error.message)
+    }
+  }, [])
+
+  const getSheetCellCount = useCallback((sheetId: string) => {
+    return allCellsRef.current.filter((c) => c.sheet_id === sheetId && c.value.trim() !== '').length
+  }, [])
+
+  // ==================== SATIR / SÜTUN / HÜCRE İŞLEMLERİ (AKTİF SAYFA) ====================
+
+  const ensureTrailingRows = useCallback(async (filledRowId: string, sheetId: string) => {
+    const sheetRows = allRowsRef.current
+      .filter((r) => r.sheet_id === sheetId)
+      .sort((a, b) => a.row_number - b.row_number)
+
+    const filledIdx = sheetRows.findIndex((r) => r.id === filledRowId)
     if (filledIdx === -1) return
 
     const neededTotal = Math.max(DEFAULT_ROW_COUNT, filledIdx + 1 + BUFFER_EMPTY_ROWS)
-    const missingCount = neededTotal - currentRows.length
+    const missingCount = neededTotal - sheetRows.length
     if (missingCount <= 0) return
 
-    const maxRowNumber = currentRows.reduce((m, r) => Math.max(m, r.row_number), 0)
+    const maxRowNumber = sheetRows.reduce((m, r) => Math.max(m, r.row_number), 0)
 
     if (!isSupabaseConfigured || !supabase) {
       const newRows: StudyRow[] = Array.from({ length: missingCount }, (_, i) => ({
         id: createLocalId(),
+        sheet_id: sheetId,
         row_number: maxRowNumber + i + 1,
       }))
-      setRows((prev) => [...prev, ...newRows])
+      setAllRows((prev) => [...prev, ...newRows])
       return
     }
 
     const toInsert = Array.from({ length: missingCount }, (_, i) => ({
+      sheet_id: sheetId,
       row_number: maxRowNumber + i + 1,
     }))
 
     const { data, error } = await supabase
       .from('study_rows')
-      .upsert(toInsert, { onConflict: 'row_number' })
+      .upsert(toInsert, { onConflict: 'sheet_id,row_number' })
       .select('*')
 
     if (!error && data) {
-      setRows((prev) => {
+      setAllRows((prev) => {
         const merged = new Map<string, StudyRow>()
         for (const r of [...prev, ...(data as StudyRow[])]) {
           merged.set(r.id, r)
@@ -308,11 +589,15 @@ export function useStudySheet() {
 
   const setCellValue = useCallback(
     async (rowId: string, columnId: string, rawValue: string) => {
+      const sheetId = activeSheetIdRef.current
+      if (!sheetId) return
+
       const value = rawValue.trim()
 
       if (value === '') {
-        // Hücreyi temizle
-        setCells((prev) => prev.filter((c) => !(c.row_id === rowId && c.column_id === columnId)))
+        setAllCells((prev) =>
+          prev.filter((c) => !(c.row_id === rowId && c.column_id === columnId))
+        )
         if (isSupabaseConfigured && supabase) {
           const { error } = await supabase
             .from('study_cells')
@@ -326,16 +611,16 @@ export function useStudySheet() {
 
       const optimisticCell: StudyCell = {
         id:
-          cellsRef.current.find((c) => c.row_id === rowId && c.column_id === columnId)?.id ??
+          allCellsRef.current.find((c) => c.row_id === rowId && c.column_id === columnId)?.id ??
           createLocalId(),
+        sheet_id: sheetId,
         row_id: rowId,
         column_id: columnId,
         value,
         updated_at: new Date().toISOString(),
       }
 
-      // Anında ekrana yansıt (0ms tepki)
-      setCells((prev) => {
+      setAllCells((prev) => {
         const filtered = prev.filter((c) => !(c.row_id === rowId && c.column_id === columnId))
         return [...filtered, optimisticCell]
       })
@@ -345,6 +630,7 @@ export function useStudySheet() {
           .from('study_cells')
           .upsert(
             {
+              sheet_id: sheetId,
               row_id: rowId,
               column_id: columnId,
               value,
@@ -359,14 +645,14 @@ export function useStudySheet() {
           setErrorMessage(error.message)
         } else if (data) {
           const saved = data as StudyCell
-          setCells((prev) => {
+          setAllCells((prev) => {
             const filtered = prev.filter((c) => !(c.row_id === rowId && c.column_id === columnId))
             return [...filtered, saved]
           })
         }
       }
 
-      await ensureTrailingRows(rowId)
+      await ensureTrailingRows(rowId, sheetId)
     },
     [ensureTrailingRows]
   )
@@ -388,25 +674,27 @@ export function useStudySheet() {
   )
 
   const addColumn = useCallback(async (title: string) => {
+    const sheetId = activeSheetIdRef.current
     const cleanTitle = title.trim()
-    if (!cleanTitle) return
+    if (!sheetId || !cleanTitle) return
 
-    const nextPosition =
-      columnsRef.current.reduce((max, c) => Math.max(max, c.position), 0) + 1
+    const sheetCols = allColumnsRef.current.filter((c) => c.sheet_id === sheetId)
+    const nextPosition = sheetCols.reduce((max, c) => Math.max(max, c.position), 0) + 1
 
     if (!isSupabaseConfigured || !supabase) {
       const newCol: StudyColumn = {
         id: createLocalId(),
+        sheet_id: sheetId,
         title: cleanTitle,
         position: nextPosition,
       }
-      setColumns((prev) => [...prev, newCol])
+      setAllColumns((prev) => [...prev, newCol])
       return
     }
 
     const { data, error } = await supabase
       .from('study_columns')
-      .insert({ title: cleanTitle, position: nextPosition })
+      .insert({ sheet_id: sheetId, title: cleanTitle, position: nextPosition })
       .select('*')
       .single()
 
@@ -414,7 +702,7 @@ export function useStudySheet() {
       setErrorMessage(error.message)
     } else if (data) {
       const saved = data as StudyColumn
-      setColumns((prev) => {
+      setAllColumns((prev) => {
         const filtered = prev.filter((c) => c.id !== saved.id)
         return [...filtered, saved].sort((a, b) => a.position - b.position)
       })
@@ -425,7 +713,7 @@ export function useStudySheet() {
     const cleanTitle = newTitle.trim()
     if (!cleanTitle) return
 
-    setColumns((prev) =>
+    setAllColumns((prev) =>
       prev.map((col) => (col.id === columnId ? { ...col, title: cleanTitle } : col))
     )
 
@@ -439,8 +727,8 @@ export function useStudySheet() {
   }, [])
 
   const deleteColumn = useCallback(async (columnId: string) => {
-    setColumns((prev) => prev.filter((c) => c.id !== columnId))
-    setCells((prev) => prev.filter((cell) => cell.column_id !== columnId))
+    setAllColumns((prev) => prev.filter((c) => c.id !== columnId))
+    setAllCells((prev) => prev.filter((cell) => cell.column_id !== columnId))
 
     if (isSupabaseConfigured && supabase) {
       const { error } = await supabase.from('study_columns').delete().eq('id', columnId)
@@ -449,35 +737,42 @@ export function useStudySheet() {
   }, [])
 
   const deleteRow = useCallback(async (rowId: string) => {
-    const remaining = rowsRef.current.filter((r) => r.id !== rowId)
-    setRows(remaining)
-    setCells((prev) => prev.filter((cell) => cell.row_id !== rowId))
+    const sheetId = activeSheetIdRef.current
+    if (!sheetId) return
+
+    const remainingAll = allRowsRef.current.filter((r) => r.id !== rowId)
+    const remainingSheetRows = remainingAll.filter((r) => r.sheet_id === sheetId)
+
+    setAllRows(remainingAll)
+    setAllCells((prev) => prev.filter((cell) => cell.row_id !== rowId))
 
     if (isSupabaseConfigured && supabase) {
       const { error } = await supabase.from('study_rows').delete().eq('id', rowId)
       if (error) setErrorMessage(error.message)
     }
 
-    // Minimum 5 satır kuralını koru
-    if (remaining.length < DEFAULT_ROW_COUNT) {
-      const maxNum = remaining.reduce((m, r) => Math.max(m, r.row_number), 0)
-      const needed = DEFAULT_ROW_COUNT - remaining.length
+    // Aktif sayfada minimum 5 satır kuralını koru
+    if (remainingSheetRows.length < DEFAULT_ROW_COUNT) {
+      const maxNum = remainingSheetRows.reduce((m, r) => Math.max(m, r.row_number), 0)
+      const needed = DEFAULT_ROW_COUNT - remainingSheetRows.length
       if (!isSupabaseConfigured || !supabase) {
         const added: StudyRow[] = Array.from({ length: needed }, (_, i) => ({
           id: createLocalId(),
+          sheet_id: sheetId,
           row_number: maxNum + i + 1,
         }))
-        setRows((prev) => [...prev, ...added])
+        setAllRows((prev) => [...prev, ...added])
       } else {
         const toInsert = Array.from({ length: needed }, (_, i) => ({
+          sheet_id: sheetId,
           row_number: maxNum + i + 1,
         }))
         const { data } = await supabase
           .from('study_rows')
-          .upsert(toInsert, { onConflict: 'row_number' })
+          .upsert(toInsert, { onConflict: 'sheet_id,row_number' })
           .select('*')
         if (data) {
-          setRows((prev) => {
+          setAllRows((prev) => {
             const merged = new Map<string, StudyRow>()
             for (const r of [...prev, ...(data as StudyRow[])]) {
               merged.set(r.id, r)
@@ -490,45 +785,56 @@ export function useStudySheet() {
   }, [])
 
   const addManualRow = useCallback(async () => {
-    const maxNum = rowsRef.current.reduce((m, r) => Math.max(m, r.row_number), 0)
+    const sheetId = activeSheetIdRef.current
+    if (!sheetId) return
+
+    const sheetRows = allRowsRef.current.filter((r) => r.sheet_id === sheetId)
+    const maxNum = sheetRows.reduce((m, r) => Math.max(m, r.row_number), 0)
     const nextNum = maxNum + 1
 
     if (!isSupabaseConfigured || !supabase) {
-      setRows((prev) => [...prev, { id: createLocalId(), row_number: nextNum }])
+      setAllRows((prev) => [
+        ...prev,
+        { id: createLocalId(), sheet_id: sheetId, row_number: nextNum },
+      ])
       return
     }
 
     const { data, error } = await supabase
       .from('study_rows')
-      .upsert({ row_number: nextNum }, { onConflict: 'row_number' })
+      .upsert({ sheet_id: sheetId, row_number: nextNum }, { onConflict: 'sheet_id,row_number' })
       .select('*')
       .single()
 
     if (!error && data) {
       const saved = data as StudyRow
-      setRows((prev) => {
+      setAllRows((prev) => {
         const filtered = prev.filter((r) => r.id !== saved.id)
         return [...filtered, saved].sort((a, b) => a.row_number - b.row_number)
       })
     }
   }, [])
 
-  const resetAllMeasurements = useCallback(async () => {
+  const resetActiveSheetMeasurements = useCallback(async () => {
+    const sheetId = activeSheetIdRef.current
+    if (!sheetId) return
+
     if (!isSupabaseConfigured || !supabase) {
       const freshRows: StudyRow[] = Array.from({ length: DEFAULT_ROW_COUNT }, (_, i) => ({
         id: createLocalId(),
+        sheet_id: sheetId,
         row_number: i + 1,
       }))
-      setRows(freshRows)
-      setCells([])
+      setAllRows((prev) => [...prev.filter((r) => r.sheet_id !== sheetId), ...freshRows])
+      setAllCells((prev) => prev.filter((c) => c.sheet_id !== sheetId))
       return
     }
 
-    // Tüm satırları (ve cascade ile hücreleri) silip 1..5 yeniden oluştur
+    // Yalnızca aktif sayfanın satırlarını (ve cascade ile hücrelerini) silip 1..5 yeniden oluştur
     const { error: delError } = await supabase
       .from('study_rows')
       .delete()
-      .gte('row_number', 0)
+      .eq('sheet_id', sheetId)
 
     if (delError) {
       setErrorMessage(delError.message)
@@ -536,6 +842,7 @@ export function useStudySheet() {
     }
 
     const seedRows = Array.from({ length: DEFAULT_ROW_COUNT }, (_, i) => ({
+      sheet_id: sheetId,
       row_number: i + 1,
     }))
     const { data, error: insError } = await supabase
@@ -548,11 +855,57 @@ export function useStudySheet() {
       return
     }
 
-    setCells([])
-    setRows(((data ?? []) as StudyRow[]).sort((a, b) => a.row_number - b.row_number))
+    setAllCells((prev) => prev.filter((c) => c.sheet_id !== sheetId))
+    setAllRows((prev) => [
+      ...prev.filter((r) => r.sheet_id !== sheetId),
+      ...((data ?? []) as StudyRow[]),
+    ])
   }, [])
 
+  const clearAllDataAndCookies = useCallback(async () => {
+    clearLocalWorkbookAndCookies()
+
+    if (!isSupabaseConfigured || !supabase) {
+      const fresh = createDefaultWorkbook()
+      setSheets(fresh.sheets)
+      setAllColumns(fresh.columns)
+      setAllRows(fresh.rows)
+      setAllCells(fresh.cells)
+      setActiveSheetId(fresh.activeSheetId)
+      setErrorMessage(null)
+      return
+    }
+
+    try {
+      // Tüm sayfaları sil (on delete cascade ile sütun, satır ve hücreler de silinir)
+      const { error: delError } = await supabase
+        .from('study_sheets')
+        .delete()
+        .not('id', 'is', null)
+
+      if (delError) throw delError
+
+      await fetchAllFromSupabase()
+      setErrorMessage(null)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Veriler temizlenirken hata oluştu'
+      const fresh = createDefaultWorkbook()
+      setSheets(fresh.sheets)
+      setAllColumns(fresh.columns)
+      setAllRows(fresh.rows)
+      setAllCells(fresh.cells)
+      setActiveSheetId(fresh.activeSheetId)
+      setErrorMessage(`Yerel veriler ve çerezler temizlendi, ancak veritabanı sıfırlanamadı: ${msg}`)
+    }
+  }, [fetchAllFromSupabase])
+
   return {
+    sheets,
+    activeSheet,
+    activeSheetId: resolvedActiveSheetId,
+    allColumns,
+    allRows,
+    allCells,
     columns,
     rows,
     cells,
@@ -561,6 +914,11 @@ export function useStudySheet() {
     errorMessage,
     syncStatus,
     dismissError: () => setErrorMessage(null),
+    selectSheet,
+    addSheet,
+    renameSheet,
+    deleteSheet,
+    getSheetCellCount,
     stampCellNow,
     setCellValue,
     clearCell,
@@ -569,6 +927,7 @@ export function useStudySheet() {
     deleteColumn,
     deleteRow,
     addManualRow,
-    resetAllMeasurements,
+    resetActiveSheetMeasurements,
+    clearAllDataAndCookies,
   }
 }

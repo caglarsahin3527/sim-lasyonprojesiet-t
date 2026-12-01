@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlertTriangle,
   Check,
   Clock,
   Download,
@@ -19,6 +20,12 @@ import type { SelectedCell } from './types'
 
 export default function App() {
   const {
+    sheets,
+    activeSheet,
+    activeSheetId,
+    allColumns,
+    allRows,
+    allCells,
     columns,
     rows,
     cells,
@@ -27,6 +34,11 @@ export default function App() {
     errorMessage,
     syncStatus,
     dismissError,
+    selectSheet,
+    addSheet,
+    renameSheet,
+    deleteSheet,
+    getSheetCellCount,
     stampCellNow,
     setCellValue,
     clearCell,
@@ -35,7 +47,7 @@ export default function App() {
     deleteColumn,
     deleteRow,
     addManualRow,
-    resetAllMeasurements,
+    clearAllDataAndCookies,
   } = useStudySheet()
 
   // Canlı cihaz saati
@@ -60,9 +72,19 @@ export default function App() {
   const [renamingColId, setRenamingColId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
 
+  // Sayfa sekmesi yeniden adlandırma durumları
+  const [renamingSheetId, setRenamingSheetId] = useState<string | null>(null)
+  const [sheetRenameDraft, setSheetRenameDraft] = useState('')
+
+  // Sayfayı Temizle (Cookie + Tüm Veriler) onay modalı durumları
+  const [showClearModal, setShowClearModal] = useState(false)
+  const [clearConfirmed, setClearConfirmed] = useState(false)
+  const [isClearing, setIsClearing] = useState(false)
+
   const newColInputRef = useRef<HTMLInputElement | null>(null)
   const renameInputRef = useRef<HTMLInputElement | null>(null)
   const inlineInputRef = useRef<HTMLInputElement | null>(null)
+  const sheetRenameInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
     if (addingColumn) newColInputRef.current?.focus()
@@ -71,6 +93,13 @@ export default function App() {
   useEffect(() => {
     if (renamingColId) renameInputRef.current?.focus()
   }, [renamingColId])
+
+  useEffect(() => {
+    if (renamingSheetId) {
+      sheetRenameInputRef.current?.focus()
+      sheetRenameInputRef.current?.select()
+    }
+  }, [renamingSheetId])
 
   useEffect(() => {
     if (inlineEditing) {
@@ -208,19 +237,89 @@ export default function App() {
     await deleteColumn(colId)
   }
 
-  const handleResetAll = async () => {
-    const ok = window.confirm(
-      'Tüm zaman kayıtları silinip satırlar başlangıç haline (5 satır) sıfırlanacak. Sütun başlıklarınız korunur. Devam edilsin mi?'
-    )
-    if (!ok) return
+  const handleSelectSheet = (sheetId: string) => {
+    if (sheetId === activeSheetId) return
     setSelected(null)
     setInlineEditing(null)
-    await resetAllMeasurements()
+    setAddingColumn(false)
+    setRenamingColId(null)
+    selectSheet(sheetId)
+  }
+
+  const handleAddSheet = async () => {
+    setSelected(null)
+    setInlineEditing(null)
+    setAddingColumn(false)
+    setRenamingColId(null)
+    await addSheet()
+  }
+
+  const handleSheetRenameSubmit = async () => {
+    if (!renamingSheetId) return
+    if (sheetRenameDraft.trim()) {
+      await renameSheet(renamingSheetId, sheetRenameDraft)
+    }
+    setRenamingSheetId(null)
+  }
+
+  const handleDeleteSheet = async (sheetId: string, sheetName: string) => {
+    if (sheets.length <= 1) {
+      window.alert('En az bir gözlem sayfası kalmalıdır.')
+      return
+    }
+    const cellCount = getSheetCellCount(sheetId)
+    const message =
+      cellCount > 0
+        ? `"${sheetName}" sayfası ve içindeki ${cellCount} zaman kaydı kalıcı olarak silinsin mi?`
+        : `"${sheetName}" sayfası silinsin mi?`
+    if (!window.confirm(message)) return
+
+    if (sheetId === activeSheetId) {
+      setSelected(null)
+      setInlineEditing(null)
+    }
+    await deleteSheet(sheetId)
+  }
+
+  const handleOpenClearModal = () => {
+    setClearConfirmed(false)
+    setShowClearModal(true)
+  }
+
+  const handleCloseClearModal = () => {
+    if (isClearing) return
+    setShowClearModal(false)
+    setClearConfirmed(false)
+  }
+
+  const handleConfirmClearAll = async () => {
+    if (!clearConfirmed || isClearing) return
+    setIsClearing(true)
+    try {
+      setSelected(null)
+      setInlineEditing(null)
+      setAddingColumn(false)
+      setRenamingColId(null)
+      setRenamingSheetId(null)
+      await clearAllDataAndCookies()
+      setShowClearModal(false)
+      setClearConfirmed(false)
+    } finally {
+      setIsClearing(false)
+    }
   }
 
   // Klavye kısayolları (ok tuşları, Space ile damgalama, Delete ile temizleme)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (showClearModal) {
+        if (e.key === 'Escape' && !isClearing) {
+          setShowClearModal(false)
+          setClearConfirmed(false)
+        }
+        return
+      }
+
       const target = e.target as HTMLElement | null
       if (
         target &&
@@ -269,7 +368,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selected, columns, rows, cellMap, clearCell, stampCellNow])
+  }, [selected, columns, rows, cellMap, clearCell, stampCellNow, showClearModal, isClearing])
 
   // İstatistikler (alt durum çubuğu için)
   const recordedCustomerCount = useMemo(() => {
@@ -325,8 +424,8 @@ export default function App() {
           <button
             type="button"
             className="ribbon-btn"
-            onClick={() => exportToExcel(columns, rows, cellMap)}
-            title="Excel (.xlsx) olarak indir"
+            onClick={() => exportToExcel(sheets, allColumns, allRows, allCells)}
+            title="Tüm gözlem sayfalarını tek Excel (.xlsx) dosyası olarak indir"
           >
             <FileSpreadsheet size={15} />
             <span>Excel (.xlsx)</span>
@@ -335,8 +434,10 @@ export default function App() {
           <button
             type="button"
             className="ribbon-btn"
-            onClick={() => exportToCsv(columns, rows, cellMap)}
-            title="CSV olarak indir"
+            onClick={() =>
+              exportToCsv(activeSheet?.name ?? 'gozlem', columns, rows, cellMap)
+            }
+            title="Aktif sayfayı CSV olarak indir"
           >
             <Download size={15} />
             <span>CSV</span>
@@ -345,11 +446,11 @@ export default function App() {
           <button
             type="button"
             className="ribbon-btn danger-ghost"
-            onClick={handleResetAll}
-            title="Tüm kayıtları temizle"
+            onClick={handleOpenClearModal}
+            title="Tutulan çerezleri ve tüm verileri temizleyerek sayfayı sıfırla"
           >
             <RotateCcw size={14} />
-            <span>Sıfırla</span>
+            <span>Sayfayı Temizle</span>
           </button>
         </div>
       </header>
@@ -358,9 +459,9 @@ export default function App() {
       {syncStatus === 'local' && (
         <div className="info-banner">
           <span>
-            <strong>Yerel önizleme modundasınız:</strong> Veriler şu an tarayıcınızda saklanıyor.
-            Çoklu cihaz canlı senkronizasyon için <code>.env</code> dosyasına Supabase bilgilerinizi
-            ekleyin.
+            <strong>Yerel depolama aktif:</strong> Tüm gözlem sayfalarınız ve saat kayıtlarınız
+            tarayıcınızda otomatik saklanır (sayfa kapansa bile veriler korunur). Çoklu cihaz canlı
+            senkronizasyon için <code>.env</code> dosyasına Supabase bilgilerinizi ekleyebilirsiniz.
           </span>
         </div>
       )}
@@ -687,9 +788,113 @@ export default function App() {
         </main>
       )}
 
+      {/* EXCEL TARZI SAYFA SEKMELERİ ÇUBUĞU */}
+      <nav className="sheet-tabs-bar" aria-label="Gözlem sayfaları">
+        <div className="sheet-tabs-list" role="tablist">
+          {sheets.map((sheet) => {
+            const isActive = sheet.id === activeSheetId
+            const isRenaming = renamingSheetId === sheet.id
+
+            return (
+              <div
+                key={sheet.id}
+                role="tab"
+                aria-selected={isActive}
+                tabIndex={0}
+                className={`sheet-tab ${isActive ? 'active' : ''}`}
+                onClick={() => handleSelectSheet(sheet.id)}
+                onDoubleClick={() => {
+                  setRenamingSheetId(sheet.id)
+                  setSheetRenameDraft(sheet.name)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    if (!isRenaming) {
+                      e.preventDefault()
+                      handleSelectSheet(sheet.id)
+                    }
+                  }
+                }}
+                title="Sayfaya geçmek için tıklayın, yeniden adlandırmak için çift tıklayın"
+              >
+                {isRenaming ? (
+                  <form
+                    className="sheet-tab-rename-form"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void handleSheetRenameSubmit()
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <input
+                      ref={sheetRenameInputRef}
+                      type="text"
+                      className="sheet-tab-input"
+                      value={sheetRenameDraft}
+                      onChange={(e) => setSheetRenameDraft(e.target.value)}
+                      onBlur={() => void handleSheetRenameSubmit()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.stopPropagation()
+                          setRenamingSheetId(null)
+                        }
+                      }}
+                    />
+                  </form>
+                ) : (
+                  <>
+                    <span className="sheet-tab-name">{sheet.name}</span>
+                    <div className="sheet-tab-actions">
+                      <button
+                        type="button"
+                        className="sheet-tab-icon-btn"
+                        title="Sayfa adını düzenle"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setRenamingSheetId(sheet.id)
+                          setSheetRenameDraft(sheet.name)
+                        }}
+                      >
+                        <Pencil size={11} />
+                      </button>
+                      {sheets.length > 1 && (
+                        <button
+                          type="button"
+                          className="sheet-tab-icon-btn danger"
+                          title={`"${sheet.name}" sayfasını sil`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            void handleDeleteSheet(sheet.id, sheet.name)
+                          }}
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )
+          })}
+        </div>
+
+        <button
+          type="button"
+          className="add-sheet-btn"
+          onClick={() => void handleAddSheet()}
+          title="Mevcut sütun şablonuyla yeni gözlem sayfası ekle"
+        >
+          <Plus size={14} />
+          <span>Yeni Sayfa</span>
+        </button>
+      </nav>
+
       {/* ALT DURUM ÇUBUĞU */}
       <footer className="status-bar">
         <div className="status-stats">
+          <span>
+            Sayfa: <strong>{activeSheet?.name ?? '—'}</strong> ({sheets.length})
+          </span>
           <span>Kayıtlı Müşteri: {recordedCustomerCount}</span>
           <span>Toplam Kayıt: {cells.length}</span>
           <span>Sütun: {columns.length}</span>
@@ -699,6 +904,88 @@ export default function App() {
           Manuel saat gir
         </div>
       </footer>
+
+      {/* SAYFAYI TEMİZLE EKSTRA ONAY MODALI */}
+      {showClearModal && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="clear-modal-title"
+          onClick={handleCloseClearModal}
+        >
+          <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div className="modal-icon-danger">
+                <AlertTriangle size={22} />
+              </div>
+              <div className="modal-header-text">
+                <h2 id="clear-modal-title" className="modal-title">
+                  Tüm verileriniz silinecek, emin misiniz?
+                </h2>
+                <p className="modal-subtitle">Bu işlem geri alınamaz.</p>
+              </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={handleCloseClearModal}
+                disabled={isClearing}
+                aria-label="Kapat"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="modal-body">
+              <p>Onayladığınızda aşağıdaki işlemler gerçekleştirilecektir:</p>
+              <ul className="modal-list">
+                <li>Tarayıcıda tutulan tüm çerezler (cookie) ve yerel önbellek temizlenir.</li>
+                <li>Tüm gözlem sayfalarındaki zaman kayıtları ve sonradan eklenen sütunlar silinir.</li>
+                <li>
+                  Tablo varsayılan 5 sütun (<em>Sisteme Giriş, Kuyruğa Giriş, Kasa Giriş, Ödeme /
+                  Sipariş Bitiş, Sipariş Teslim</em>) ve 5 boş satır ile sıfırdan açılır.
+                </li>
+                {syncStatus === 'realtime' && (
+                  <li>
+                    <strong>Canlı Senkron aktif:</strong> Supabase veritabanındaki mevcut kayıtlar
+                    da sıfırlanır.
+                  </li>
+                )}
+              </ul>
+
+              <label className="modal-confirm-check">
+                <input
+                  type="checkbox"
+                  checked={clearConfirmed}
+                  disabled={isClearing}
+                  onChange={(e) => setClearConfirmed(e.target.checked)}
+                />
+                <span>Tüm verilerimin ve çerezlerin kalıcı olarak silinmesini onaylıyorum.</span>
+              </label>
+            </div>
+
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="action-btn"
+                onClick={handleCloseClearModal}
+                disabled={isClearing}
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                className="btn-danger-solid"
+                disabled={!clearConfirmed || isClearing}
+                onClick={() => void handleConfirmClearAll()}
+              >
+                <Trash2 size={14} />
+                <span>{isClearing ? 'Temizleniyor...' : 'Evet, Tümünü Sil'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

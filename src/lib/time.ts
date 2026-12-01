@@ -22,14 +22,28 @@ export function getExcelColumnLetter(index: number): string {
 }
 
 /**
+ * Dosya adı için güvenli parça üretir.
+ */
+function sanitizeFilePart(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 40)
+}
+
+/**
  * Tarih damgalı dosya adı üretir.
  */
-export function getExportFileName(extension: 'xlsx' | 'csv'): string {
+export function getExportFileName(extension: 'xlsx' | 'csv', suffix?: string): string {
   const now = new Date()
   const yyyy = now.getFullYear()
   const mm = String(now.getMonth() + 1).padStart(2, '0')
   const dd = String(now.getDate()).padStart(2, '0')
   const hh = String(now.getHours()).padStart(2, '0')
   const min = String(now.getMinutes()).padStart(2, '0')
-  return `zaman-etudu_${yyyy}-${mm}-${dd}_${hh}-${min}.${extension}`
+  const cleanSuffix = suffix ? `_${sanitizeFilePart(suffix)}` : ''
+  return `zaman-etudu${cleanSuffix}_${yyyy}-${mm}-${dd}_${hh}-${min}.${extension}`
 }
